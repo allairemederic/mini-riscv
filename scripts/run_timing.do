@@ -66,14 +66,15 @@ vcom -2008 -work work ../sources/common/dpm.vhd
 vlog -work work "${net}.v"
 vcom -2008 -work work ../sources/core/verif/riscv_core_tb.vhd
 
-# Lancer le test avec les delais SDF et une periode de 3 ns
+# Lancer le test avec les delais SDF et une periode de 1250 ps
 run_tb riscv_core_tb "${results}/results" \
     -L gsclib045 \
     -voptargs=+acc \
     -sdfmax "/riscv_core_tb/DUT=${net}.sdf" \
     "-gMEM_FILE=$mem_file" \
     "-gTEST_FIBO=$test_fibo" \
-    -gCLK_PERIOD=3ns \
-    -gCHECK_INTERNAL=false
+    -gCLK_PERIOD=1250ps \
+    -gCHECK_INTERNAL=false \
+    -gMEM_READ_DELAY=200ps
 
 wave zoom full

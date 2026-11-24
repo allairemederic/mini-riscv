@@ -43,6 +43,10 @@ architecture beh of riscv_core is
     signal redirect    : std_logic;
     signal redirect_pc : word;
 
+    -- Commandes memorisees au meme front que le registre ID/EX
+    signal ex_fwd_rs1 : std_logic_vector(1 downto 0);
+    signal ex_fwd_rs2 : std_logic_vector(1 downto 0);
+
     -- Decode vers Execute, après ID/EX
     signal ex_stage    : decode_state;
     signal ex_rs1_data : word;
@@ -74,6 +78,42 @@ architecture beh of riscv_core is
     signal wb_rd     : reg_index;
     signal wb_value  : word;
     signal wb_enable : std_logic;
+
+    -- Preparer le choix du forwarding pour le prochain cycle
+    function select_forwarding (
+        source_reg    : reg_index;
+        source_used   : std_logic;
+        producer_ex   : decode_state;
+        producer_me_wb : std_logic;
+        producer_me_rd : reg_index
+    ) return std_logic_vector is
+    begin
+
+        -- Ne pas chercher de forwarding pour une source inutilisee ou x0
+        if source_used /= '1' or source_reg = REG_X0 then
+            return "00";
+        end if;
+
+        -- L'instruction actuellement en EX sera en Memory au prochain cycle
+        -- Un LW ne peut pas encore fournir sa donnee depuis Memory
+        if producer_ex.valid = '1'
+        and producer_ex.writes_rd = '1'
+        and producer_ex.op /= load_op
+        and producer_ex.rd /= REG_X0
+        and producer_ex.rd = source_reg then
+            return "10";
+
+        -- L'instruction actuellement en Memory sera en WB au prochain cycle
+        -- Memory a deja filtre les instructions invalides et la destination x0 dans son autorisation d'ecriture me_wb
+        elsif producer_me_wb = '1'
+        and producer_me_rd /= REG_X0
+        and producer_me_rd = source_reg then
+            return "01";
+        else
+            return "00";
+        end if;
+
+    end function;
 
 begin
 
@@ -127,6 +167,28 @@ begin
             o_alu_op    => open
         );
 
+    -- Calculer les commandes pendant Decode et les memoriser avec ID/EX
+    -- Les donnees du forwarding seront choisies pendant Execute
+    process(i_clk, i_rstn)
+    begin
+        if i_rstn = '0' then
+            ex_fwd_rs1 <= "00";
+            ex_fwd_rs2 <= "00";
+
+        elsif rising_edge(i_clk) then
+
+            -- Decode insere aussi une bulle lors d'un stall ou d'un flush
+            if id_flush = '1' or decoded.valid = '0' then
+                ex_fwd_rs1 <= "00";
+                ex_fwd_rs2 <= "00";
+            else
+                ex_fwd_rs1 <= select_forwarding(decoded.rs1, decoded.uses_rs1, ex_stage, me_wb, me_rd_addr);
+                ex_fwd_rs2 <= select_forwarding(decoded.rs2, decoded.uses_rs2, ex_stage, me_wb, me_rd_addr);
+            end if;
+
+        end if;
+    end process;
+
     -- Execute calcule le résultat et le capture dans EX/ME
     -- La redirection et sa cible vont directement à Fetch
     execute : entity work.riscv_execute
@@ -145,6 +207,9 @@ begin
             i_wb_data      => wb_value,
             i_wb_rd        => wb_rd,
             i_wb_enable    => wb_enable,
+
+            i_fwd_rs1 => ex_fwd_rs1,
+            i_fwd_rs2 => ex_fwd_rs2,
 
             o_pc_transfert => redirect,
             o_pc_target    => redirect_pc,

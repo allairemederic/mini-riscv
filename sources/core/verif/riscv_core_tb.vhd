@@ -31,7 +31,8 @@ entity riscv_core_tb is
         MEM_FILE  : string  := "../asm/riscv_basic.mem";
         TEST_FIBO : boolean := false;
         CLK_PERIOD     : time    := 100 ns;
-        CHECK_INTERNAL : boolean := true
+        CHECK_INTERNAL : boolean := true;
+        MEM_READ_DELAY : time := 0 ns
     );
 end entity riscv_core_tb;
 
@@ -66,6 +67,10 @@ architecture tb of riscv_core_tb is
     signal stalls_seen    : natural := 0;
     signal redirects_seen : natural := 0;
 
+    -- Sorties directes de la memoire avant le delai de lecture
+    signal imem_read_raw : word;
+    signal dmem_read_raw : word;
+
     component riscv_core is
         port (
             i_rstn       : in  std_logic;
@@ -91,8 +96,32 @@ architecture tb of riscv_core_tb is
 begin
 
     -- Arreter l'horloge lorsque le test est termine
-    clk <= not clk after PERIOD / 2 when not test_done else '0';
+    -- clk <= not clk after PERIOD / 2 when not test_done else '0';
+
+    -- Laisser le circuit se stabiliser avant le premier front
+    clock_generation : process
+    begin
+        clk <= '0';
+        wait for PERIOD;
+
+        while not test_done loop
+            wait for PERIOD / 2;
+            exit when test_done;
+            clk <= '1';
+
+            wait for PERIOD / 2;
+            clk <= '0';
+        end loop;
+
+        wait;
+    end process;
+
     rstn <= '1' after 2 * PERIOD;
+
+    -- Representer le delai entre la memoire et les entrees du core
+    -- La DPM conserve son fonctionnement et sa latence d'un cycle
+    imem_read <= transport imem_read_raw after MEM_READ_DELAY;
+    dmem_read <= transport dmem_read_raw after MEM_READ_DELAY;
 
     MEM0 : entity work.dpm
         generic map (
@@ -110,7 +139,7 @@ begin
             i_a_we    => '0',
             i_a_addr  => imem_addr,
             i_a_write => (others => '0'),
-            o_a_read  => imem_read,
+            o_a_read  => imem_read_raw,
 
             -- Port B : lectures et ecritures de donnees
             -- Le core fournit aussi un indice de mot sur ce port
@@ -120,7 +149,7 @@ begin
             i_b_we    => dmem_we,
             i_b_addr  => dmem_addr,
             i_b_write => dmem_write,
-            o_b_read  => dmem_read
+            o_b_read  => dmem_read_raw
         );
 
     DUT : riscv_core

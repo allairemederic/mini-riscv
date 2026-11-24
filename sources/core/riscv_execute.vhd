@@ -30,6 +30,10 @@ entity riscv_execute is
         o_pc_transfert : out std_logic;
         o_pc_target    : out word;
 
+        -- Choix du forwarding prepares pendant Decode
+        i_fwd_rs1 : in std_logic_vector(1 downto 0);
+        i_fwd_rs2 : in std_logic_vector(1 downto 0);
+
         -- Sorties du registre EX/ME vers Memory
         o_alu_result : out word;
         o_store_data : out word;
@@ -64,34 +68,26 @@ architecture beh of riscv_execute is
     signal me_we         : std_logic;
     signal me_wb         : std_logic;
 
+    -- JALR target
+    signal jalr_target : word;
+
 begin
 
-    -- Le forwarding fournit une valeur recente avant son ecriture dans le RF
-    -- Memory peut fournir un resultat si l'instruction ecrit dans rd.
-    -- Pour un LW, EX/ME contient l'adresse de lecture
-    -- La donnee lue devient disponible en Write-Back
-    can_forward_from_memory <= (me_wb = '1') and (me_rw = '0');
+    -- Les comparaisons des numeros de registres ont deja ete effectuees
+    -- Execute choisit seulement la donnee correspondante
+    with i_fwd_rs1 select
+        rs1_value <=
+            me_alu_result when "10",
+            i_wb_data     when "01",
+            i_rs1_data    when others;
 
-    -- Comparer rs1 aux destinations de Memory et de Write-Back
-    -- Si les deux correspondent, Memory a le resultat le plus recent
-    -- Si aucune ne correspond, prendre la valeur du RF
-    rs1_value <=
-        me_alu_result
-            when can_forward_from_memory and (me_rd_addr = i_ex_stage.rs1)
-        else i_wb_data
-            when (i_wb_enable = '1') and (i_wb_rd = i_ex_stage.rs1)
-        else i_rs1_data;
+    with i_fwd_rs2 select
+        rs2_value <=
+            me_alu_result when "10",
+            i_wb_data     when "01",
+            i_rs2_data    when others;
 
-    -- Appliquer la meme priorite pour rs2 : Memory, Write-Back, puis RF
-    -- Pour un SW, cette valeur est la donnee a ecrire en memoire
-    rs2_value <=
-        me_alu_result
-            when can_forward_from_memory and (me_rd_addr = i_ex_stage.rs2)
-        else i_wb_data
-            when (i_wb_enable = '1') and (i_wb_rd = i_ex_stage.rs2)
-        else i_rs2_data;
-
-    -- src_imm choi                -- Inverser l'ordre des quatre octetssit le deuxieme operande de l'ALU
+    -- Inverser l'ordre des quatre octetssit le deuxieme operande de l'ALU
     -- Pour un SW, l'ALU utilise l'immediat pour calculer l'adresse tandis que rs2_value est transmis a Memory comme donnee a ecrire.
     alu_operand_b <= i_imm when i_src_imm = '1' else rs2_value;
 
@@ -127,9 +123,14 @@ begin
         when (i_jump = '1') or ((i_branch = '1') and (rs1_value = rs2_value))
         else '0';
 
-    -- BEQ et JAL utilisent PC + immediat
-    -- JALR utilise rs1 + immediat et efface le bit 0
-    o_pc_target <= (alu_result and JUMP_MASK) when (i_jump = '1') and (i_ex_stage.op = jalr_op) else pc_plus_imm;
+    -- Calculer directement la cible de JALR
+    -- rs1_value contient deja la valeur choisie par le forwarding
+    -- Cette addition ne passe pas par la selection des operations de l'ALU
+    jalr_target <= std_logic_vector(unsigned(rs1_value) + unsigned(i_imm));
+
+    -- JALR utilise rs1 + immediat et force le bit 0 a zero
+    -- JAL et BEQ utilisent PC + immediat
+    o_pc_target <= (jalr_target and JUMP_MASK) when (i_jump = '1') and (i_ex_stage.op = jalr_op) else pc_plus_imm;
 
     -- Instruction ESWP 
     eswp : entity work.riscv_eswp_instruction

@@ -65,7 +65,7 @@ begin
     -- Premier half-adder
     -- Il faut additionner les bits de A et B
     sum_from_first_half_adder(k)   <= a_with_extra_bit(k) xor selected_b(k);
-    carry_from_first_half_adder(k) <= b_with_extra_bit(k) and selected_b(k);
+    carry_from_first_half_adder(k) <= a_with_extra_bit(k) and selected_b(k);
 
     -- Deuxième half-adder
     -- Il faut ajouter la retenue précédente
