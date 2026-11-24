@@ -30,9 +30,14 @@ entity riscv_execute is
         o_pc_transfert : out std_logic;
         o_pc_target    : out word;
 
-        -- Choix du forwarding prepares pendant Decode
-        i_fwd_rs1 : in std_logic_vector(1 downto 0);
-        i_fwd_rs2 : in std_logic_vector(1 downto 0);
+        -- Commandes preparees en Decode et enregistrees dans ID/EX
+        i_fwd_rs1   : in std_logic_vector(3 downto 0);
+        i_fwd_rs2   : in std_logic_vector(3 downto 0);
+        i_alu_b_sel : in std_logic_vector(4 downto 0);
+
+        -- Sources WB separees pour eviter une selection supplementaire
+        i_wb_alu_result : in word;
+        i_wb_load_data  : in word;
 
         -- Sorties du registre EX/ME vers Memory
         o_alu_result : out word;
@@ -73,23 +78,37 @@ architecture beh of riscv_execute is
 
 begin
 
-    -- Les comparaisons des numeros de registres ont deja ete effectuees
-    -- Execute choisit seulement la donnee correspondante
-    with i_fwd_rs1 select
-        rs1_value <=
-            me_alu_result when "10",
-            i_wb_data     when "01",
-            i_rs1_data    when others;
+    -- Operande rs1 : une seule source est selectionnee.
+    rs1_value <=
+        (i_rs1_data and word'(others => i_fwd_rs1(0)))
+        or
+        (i_wb_alu_result and word'(others => i_fwd_rs1(1)))
+        or
+        (me_alu_result and word'(others => i_fwd_rs1(2)))
+        or
+        (i_wb_load_data and word'(others => i_fwd_rs1(3)));
 
-    with i_fwd_rs2 select
-        rs2_value <=
-            me_alu_result when "10",
-            i_wb_data     when "01",
-            i_rs2_data    when others;
+    -- Operande rs2 utilise pour SW et BEQ.
+    rs2_value <=
+        (i_rs2_data and word'(others => i_fwd_rs2(0)))
+        or
+        (i_wb_alu_result and word'(others => i_fwd_rs2(1)))
+        or
+        (me_alu_result and word'(others => i_fwd_rs2(2)))
+        or
+        (i_wb_load_data and word'(others => i_fwd_rs2(3)));
 
-    -- Inverser l'ordre des quatre octetssit le deuxieme operande de l'ALU
-    -- Pour un SW, l'ALU utilise l'immediat pour calculer l'adresse tandis que rs2_value est transmis a Memory comme donnee a ecrire.
-    alu_operand_b <= i_imm when i_src_imm = '1' else rs2_value;
+    -- Operande B de l'ALU : selection directe des cinq sources.
+    alu_operand_b <=
+        (i_rs2_data and word'(others => i_alu_b_sel(0)))
+        or
+        (i_wb_alu_result and word'(others => i_alu_b_sel(1)))
+        or
+        (me_alu_result and word'(others => i_alu_b_sel(2)))
+        or
+        (i_wb_load_data and word'(others => i_alu_b_sel(3)))
+        or
+        (i_imm and word'(others => i_alu_b_sel(4)));
 
     alu : entity work.riscv_alu
         port map (

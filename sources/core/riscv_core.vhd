@@ -43,9 +43,10 @@ architecture beh of riscv_core is
     signal redirect    : std_logic;
     signal redirect_pc : word;
 
-    -- Commandes memorisees au meme front que le registre ID/EX
-    signal ex_fwd_rs1 : std_logic_vector(1 downto 0);
-    signal ex_fwd_rs2 : std_logic_vector(1 downto 0);
+    -- Une commande par source possible
+    signal ex_fwd_rs1   : std_logic_vector(3 downto 0);
+    signal ex_fwd_rs2   : std_logic_vector(3 downto 0);
+    signal ex_alu_b_sel : std_logic_vector(4 downto 0);
 
     -- Decode vers Execute, après ID/EX
     signal ex_stage    : decode_state;
@@ -79,38 +80,43 @@ architecture beh of riscv_core is
     signal wb_value  : word;
     signal wb_enable : std_logic;
 
-    -- Preparer le choix du forwarding pour le prochain cycle
+    -- Choisir la source qui sera disponible lorsque l'instruction actuellement en Decode arrivera dans Execute
     function select_forwarding (
         source_reg    : reg_index;
         source_used   : std_logic;
         producer_ex   : decode_state;
         producer_me_wb : std_logic;
-        producer_me_rd : reg_index
+        producer_me_rd : reg_index;
+        producer_me_rw : std_logic
     ) return std_logic_vector is
     begin
 
-        -- Ne pas chercher de forwarding pour une source inutilisee ou x0
-        if source_used /= '1' or source_reg = REG_X0 then
-            return "00";
-        end if;
+        -- Utiliser le RF si aucun forwarding n'est necessaire
+        if (source_used = '0') or (source_reg = REG_X0) then
+            return "0001";
 
-        -- L'instruction actuellement en EX sera en Memory au prochain cycle
-        -- Un LW ne peut pas encore fournir sa donnee depuis Memory
-        if producer_ex.valid = '1'
-        and producer_ex.writes_rd = '1'
-        and producer_ex.op /= load_op
-        and producer_ex.rd /= REG_X0
-        and producer_ex.rd = source_reg then
-            return "10";
+        -- L'instruction actuellement dans EX sera dans ME
+        -- Son resultat ALU sera disponible au prochain cycle
+        elsif (producer_ex.valid = '1')
+        and (producer_ex.writes_rd = '1')
+        and (producer_ex.op /= load_op)
+        and (producer_ex.rd /= REG_X0)
+        and (producer_ex.rd = source_reg) then
+            return "0100";
 
-        -- L'instruction actuellement en Memory sera en WB au prochain cycle
-        -- Memory a deja filtre les instructions invalides et la destination x0 dans son autorisation d'ecriture me_wb
-        elsif producer_me_wb = '1'
-        and producer_me_rd /= REG_X0
-        and producer_me_rd = source_reg then
-            return "01";
+        -- L'instruction actuellement dans ME sera dans WB
+        elsif (producer_me_wb = '1')
+        and (producer_me_rd /= REG_X0)
+        and (producer_me_rd = source_reg) then
+            if producer_me_rw = '1' then
+                -- Prendre directement la donnee chargee
+                return "1000";
+            else
+                -- Prendre directement le resultat ALU de WB
+                return "0010";
+            end if;
         else
-            return "00";
+            return "0001";
         end if;
 
     end function;
@@ -167,25 +173,51 @@ begin
             o_alu_op    => open
         );
 
-    -- Calculer les commandes pendant Decode et les memoriser avec ID/EX
-    -- Les donnees du forwarding seront choisies pendant Execute
+    -- Enregistrer les commandes a la frontiere ID/EX
     process(i_clk, i_rstn)
+        variable fwd_rs1_next : std_logic_vector(3 downto 0);
+        variable fwd_rs2_next : std_logic_vector(3 downto 0);
     begin
         if i_rstn = '0' then
-            ex_fwd_rs1 <= "00";
-            ex_fwd_rs2 <= "00";
+            ex_fwd_rs1   <= "0001";
+            ex_fwd_rs2   <= "0001";
+            ex_alu_b_sel <= "00001";
 
         elsif rising_edge(i_clk) then
+            if (id_flush = '1') or (decoded.valid = '0') then
+                ex_fwd_rs1   <= "0001";
+                ex_fwd_rs2   <= "0001";
+                ex_alu_b_sel <= "00001";
 
-            -- Decode insere aussi une bulle lors d'un stall ou d'un flush
-            if id_flush = '1' or decoded.valid = '0' then
-                ex_fwd_rs1 <= "00";
-                ex_fwd_rs2 <= "00";
             else
-                ex_fwd_rs1 <= select_forwarding(decoded.rs1, decoded.uses_rs1, ex_stage, me_wb, me_rd_addr);
-                ex_fwd_rs2 <= select_forwarding(decoded.rs2, decoded.uses_rs2, ex_stage, me_wb, me_rd_addr);
-            end if;
+                fwd_rs1_next := select_forwarding(
+                    decoded.rs1,
+                    decoded.uses_rs1,
+                    ex_stage,
+                    me_wb,
+                    me_rd_addr,
+                    me_rw
+                );
 
+                fwd_rs2_next := select_forwarding(
+                    decoded.rs2,
+                    decoded.uses_rs2,
+                    ex_stage,
+                    me_wb,
+                    me_rd_addr,
+                    me_rw
+                );
+
+                ex_fwd_rs1 <= fwd_rs1_next;
+                ex_fwd_rs2 <= fwd_rs2_next;
+
+                -- Choisir directement la source de l'operande B.
+                if decoded.use_imm = '1' then
+                    ex_alu_b_sel <= "10000";
+                else
+                    ex_alu_b_sel <= '0' & fwd_rs2_next;
+                end if;
+            end if;
         end if;
     end process;
 
@@ -207,9 +239,12 @@ begin
             i_wb_data      => wb_value,
             i_wb_rd        => wb_rd,
             i_wb_enable    => wb_enable,
+            i_wb_alu_result => wb_alu_result,
+            i_wb_load_data  => wb_load_data,
 
-            i_fwd_rs1 => ex_fwd_rs1,
-            i_fwd_rs2 => ex_fwd_rs2,
+            i_fwd_rs1   => ex_fwd_rs1,
+            i_fwd_rs2   => ex_fwd_rs2,
+            i_alu_b_sel => ex_alu_b_sel,
 
             o_pc_transfert => redirect,
             o_pc_target    => redirect_pc,
