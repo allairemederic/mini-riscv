@@ -28,6 +28,7 @@ proc compile_rtl {} {
         riscv_pipeline_pkg
         riscv_fetch
         riscv_decode
+        riscv_performance_counter
         riscv_eswp_instruction
         riscv_execute
         riscv_memory_access

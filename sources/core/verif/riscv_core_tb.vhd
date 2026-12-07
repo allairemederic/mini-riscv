@@ -41,7 +41,7 @@ architecture tb of riscv_core_tb is
     constant DEPTH  : integer := MEM_ADDR_WIDTH;
     constant PERIOD : time := CLK_PERIOD;
 
-    constant FINAL_LOOP_WORD : natural := 16#D4# / 4;  -- Indice de mot 53
+    constant FINAL_LOOP_WORD : natural := 16#F4# / 4;  -- Indice de mot 53
 
     -- Devient vrai lorsque le programme a reussi ses tests
     signal test_done : boolean := false;
@@ -97,7 +97,7 @@ begin
 
     -- Arreter l'horloge lorsque le test est termine
     -- clk <= not clk after PERIOD / 2 when not test_done else '0';
-
+    
     -- Laisser le circuit se stabiliser avant le premier front
     clock_generation : process
     begin
@@ -116,8 +116,9 @@ begin
         wait;
     end process;
 
-    rstn <= '1' after 2 * PERIOD;
 
+    rstn <= '1' after 2 * PERIOD;
+    
     -- Representer le delai entre la memoire et les entrees du core
     -- La DPM conserve son fonctionnement et sa latence d'un cycle
     imem_read <= transport imem_read_raw after MEM_READ_DELAY;
@@ -186,6 +187,20 @@ begin
     basic_checks : if not TEST_FIBO generate
     begin
 
+        -- Compteur de performance
+        print_performance: process
+            alias cycles is << signal .riscv_core_tb.DUT.nb_cycles : std_logic_vector(31 downto 0) >>;
+            alias instructions is << signal .riscv_core_tb.DUT.nb_instructions : std_logic_vector(31 downto 0) >>;
+
+        begin
+            wait until test_done;
+            wait for 1 ps;
+
+            report "Cycles : " & integer'image(to_integer(unsigned(cycles)));
+            report "Instructions : " & integer'image(to_integer(unsigned(instructions)));
+            
+            wait;
+        end process;
 
         -- Observer les commandes que la DPM capture au front montant
         check_memory : process
@@ -271,7 +286,7 @@ begin
         -- Les noms internes sont accessibles pendant la simulation RTL seulement
         internal_checks : if CHECK_INTERNAL generate
         begin
-
+            
             check_hazards : process
 
                 alias dut_stall is

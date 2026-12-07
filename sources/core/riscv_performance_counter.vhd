@@ -2,7 +2,7 @@ library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
 
-entity performance_counter is
+entity riscv_performance_counter is
     port (
         i_clk  : in std_logic;
         i_rstn : in std_logic;
@@ -21,9 +21,9 @@ entity performance_counter is
         o_cycles       : out std_logic_vector(31 downto 0);
         o_instructions : out std_logic_vector(31 downto 0)
     );
-end entity performance_counter;
+end entity riscv_performance_counter;
 
-architecture beh of performance_counter is
+architecture beh of riscv_performance_counter is
 
     signal cycle_count       : unsigned(31 downto 0);
     signal instruction_count : unsigned(31 downto 0);

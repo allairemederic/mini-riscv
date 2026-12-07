@@ -48,6 +48,10 @@ architecture beh of riscv_core is
     signal ex_fwd_rs2   : std_logic_vector(3 downto 0);
     signal ex_alu_b_sel : std_logic_vector(4 downto 0);
 
+    -- Compteur de performance
+    signal nb_cycles   : std_logic_vector(31 downto 0);
+    signal nb_instructions : std_logic_vector(31 downto 0);
+
     -- Decode vers Execute, après ID/EX
     signal ex_stage    : decode_state;
     signal ex_rs1_data : word;
@@ -220,6 +224,20 @@ begin
             end if;
         end if;
     end process;
+
+
+    -- Compte le nombre d'instruction et le nombre de cycle.
+    counter : entity work.riscv_performance_counter
+        port map (
+            i_clk           => i_clk,
+            i_rstn          => i_rstn,
+            i_clear         => '0',
+            i_enable        => '1' ,
+            i_retire_valid  => ex_stage.valid,
+
+            o_cycles        => nb_cycles,
+            o_instructions  => nb_instructions
+        );
 
     -- Execute calcule le résultat et le capture dans EX/ME
     -- La redirection et sa cible vont directement à Fetch
